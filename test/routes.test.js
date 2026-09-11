@@ -46,7 +46,7 @@ delete process.env.RESEND_API_KEY;
 delete process.env.CURATOR_API_URL;
 delete process.env.FEEDBACK_TO;
 
-const { app, inlineScriptHashes, cacheSet, recordSpend, DAILY_BUDGET_USD } = await import('../server.js');
+const { app, inlineScriptHashes, cacheSet, recordSpend, DAILY_BUDGET_USD, DAILY_LOOKUP_BUDGET_USD } = await import('../server.js');
 
 const server = app.listen(0);
 await once(server, 'listening');
@@ -397,4 +397,29 @@ test('language negotiation only offers bundles that are actually installed', asy
   const html = await res.text();
   assert.match(html, /<html lang="de"/);
   assert.match(html, new RegExp(NEGOTIATED_TITLE));
+});
+
+// ─── The lookup meter ─────────────────────────────────────────────────────────
+// Last in the file: spending the slice is process-global, and any source-url test
+// added after these would be refused by the meter rather than by what it checks.
+
+test('a citation lookup is refused once lookups have spent their slice', async () => {
+  process.env.ANTHROPIC_API_KEY = 'never-used-no-request-is-made';
+  recordSpend(DAILY_LOOKUP_BUDGET_USD, Date.now(), 'lookup');
+  const res = await post('/api/source-url', { source: 'Pew Research Center', context: 'chatbot adoption' });
+  const body = await res.json();
+  delete process.env.ANTHROPIC_API_KEY;
+  assert.equal(res.status, 503);
+  assert.match(body.error, /limit/i);
+});
+
+test('a lookup refused for cost says so, rather than reporting no source', async () => {
+  process.env.ANTHROPIC_API_KEY = 'never-used-no-request-is-made';
+  recordSpend(DAILY_LOOKUP_BUDGET_USD, Date.now(), 'lookup');
+  const res = await post('/api/source-url', { source: 'Demos', context: 'UK local elections' });
+  const body = await res.json();
+  delete process.env.ANTHROPIC_API_KEY;
+  // An empty url would render as "no source found", which is a claim about the
+  // source rather than about us declining to look for it.
+  assert.equal(body.url, undefined);
 });

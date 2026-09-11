@@ -601,6 +601,9 @@ document.addEventListener('click', async (e) => {
       body: JSON.stringify({ source, context }),
     });
     const data = await res.json().catch(() => ({}));
+    // Declining to look is not the same as looking and finding nothing. Saying
+    // "no source found" when we never searched is a claim about the source.
+    if (data.error) throw new Error(data.error);
     const url = typeof data.url === 'string' && /^https?:\/\//i.test(data.url) ? data.url : '';
 
     const wrap = btn.parentElement;

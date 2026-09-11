@@ -733,6 +733,14 @@ app.post('/api/source-url', sourceUrlLimiter, async (req, res) => {
     return res.json({ url: cached.url });
   }
 
+  // Lookups are cheap, unauthenticated and fire several times on one page, so they
+  // draw on a slice of the day rather than the run of it. Checked after the cache,
+  // so a link found earlier today still resolves once the slice is spent.
+  if (budgetExhausted(Date.now(), 'lookup')) {
+    console.warn(`source-url refused: $${spentOnLookupsToday().toFixed(2)} of $${DAILY_LOOKUP_BUDGET_USD} spent on lookups today`);
+    return res.status(503).json({ error: "Link lookups have reached today's limit. They resume tomorrow." });
+  }
+
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
   const prompt = `Search the web for the specific thing this citation points to: "${source}"
 Context where it was cited: "${ctx}"
@@ -770,7 +778,8 @@ Return ONLY valid JSON: {"url": "<https URL>"}
     // invented paths. Drop it rather than pass a guess off as a found link.
     const searches = msg.usage?.server_tool_use?.web_search_requests ?? 0;
     const cost = lookupCost(msg);
-    console.log(`source-url: ${searches} search(es), $${cost.toFixed(4)}, stop_reason=${msg?.stop_reason}`);
+    const spent = recordSpend(cost, Date.now(), 'lookup');
+    console.log(`source-url: ${searches} search(es), $${cost.toFixed(4)}, stop_reason=${msg?.stop_reason}, lookups_today=$${spentOnLookupsToday().toFixed(2)}/${DAILY_LOOKUP_BUDGET_USD}, spent_today=$${spent.toFixed(2)}/${DAILY_BUDGET_USD}`);
     for (const code of searchErrors(msg.content)) console.warn(`source-url search failed: ${code}`);
 
     const grounded = searchResultCount(msg.content) > 0;
